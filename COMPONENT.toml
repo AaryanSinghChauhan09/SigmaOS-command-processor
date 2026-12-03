@@ -3,7 +3,7 @@ name = "SigmaOS-mint-command-processor"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Command processor for SigmaOS inspired by Linux Mint"
+description = "Command processor for SigmaOS SigmaOS-native component"
 upstream = []
 
 [contract]

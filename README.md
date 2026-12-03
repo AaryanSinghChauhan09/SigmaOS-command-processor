@@ -1,6 +1,6 @@
 # SigmaOS-mint-command-processor
 
-Command processor for SigmaOS inspired by Linux Mint
+Command processor for SigmaOS SigmaOS-native component
 
 - **Category:** Utilities
 - **Engine:** command_processor
