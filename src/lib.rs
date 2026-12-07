@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-mint-command-processor: mint command processor component model.
+//! SigmaOS-command-processor: command-processor component model.
 //!
 //! Real implementation: processors, events, validation, deterministic storage.
 //! Replaces the placeholder stub.
@@ -24,7 +24,7 @@ pub struct Event {
 }
 
 #[derive(Debug)]
-pub enum MintCommandProcessorError {
+pub enum CommandProcessorError {
     EmptyProcessorName,
     DuplicateProcessor(String),
     EmptyEventSubject,
@@ -32,7 +32,7 @@ pub enum MintCommandProcessorError {
     CorruptLine(usize),
 }
 
-impl fmt::Display for MintCommandProcessorError {
+impl fmt::Display for CommandProcessorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyProcessorName => write!(f, "processor name must not be empty"),
@@ -44,15 +44,15 @@ impl fmt::Display for MintCommandProcessorError {
     }
 }
 
-impl std::error::Error for MintCommandProcessorError {}
+impl std::error::Error for CommandProcessorError {}
 
-pub struct MintCommandProcessor {
+pub struct CommandProcessorStore {
     pub name: String,
     processors: BTreeMap<String, Processor>,
     events: BTreeMap<String, Event>,
 }
 
-impl MintCommandProcessor {
+impl CommandProcessorStore {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -61,13 +61,13 @@ impl MintCommandProcessor {
         }
     }
 
-    pub fn add_processor(&mut self, item: Processor) -> Result<(), MintCommandProcessorError> {
+    pub fn add_processor(&mut self, item: Processor) -> Result<(), CommandProcessorError> {
         if item.name.trim().is_empty() {
-            return Err(MintCommandProcessorError::EmptyProcessorName);
+            return Err(CommandProcessorError::EmptyProcessorName);
         }
         let id = item.id.clone();
         if self.processors.contains_key(&id) {
-            return Err(MintCommandProcessorError::DuplicateProcessor(id.clone()));
+            return Err(CommandProcessorError::DuplicateProcessor(id.clone()));
         }
         self.processors.insert(id, item);
         Ok(())
@@ -81,9 +81,9 @@ impl MintCommandProcessor {
         self.processors.get(id)
     }
 
-    pub fn add_event(&mut self, event: Event) -> Result<(), MintCommandProcessorError> {
+    pub fn add_event(&mut self, event: Event) -> Result<(), CommandProcessorError> {
         if event.subject.trim().is_empty() {
-            return Err(MintCommandProcessorError::EmptyEventSubject);
+            return Err(CommandProcessorError::EmptyEventSubject);
         }
         self.events.insert(event.id.clone(), event);
         Ok(())
@@ -137,15 +137,15 @@ impl MintCommandProcessor {
 
     /// Load items and events previously written by `save_to`.
     /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, MintCommandProcessorError> {
+    pub fn load_from(path: &std::path::Path) -> Result<Self, CommandProcessorError> {
         let mut store = Self::new("default");
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(MintCommandProcessorError::Io(e)),
+            Err(e) => return Err(CommandProcessorError::Io(e)),
         };
         for (lineno, line) in text.lines().enumerate() {
-            let bad = || MintCommandProcessorError::CorruptLine(lineno + 1);
+            let bad = || CommandProcessorError::CorruptLine(lineno + 1);
             let fields: Vec<&str> = line.split('\t').collect();
             match fields.as_slice() {
                 ["M", id, name, kind, detail] => {
@@ -191,15 +191,15 @@ mod tests {
 
     #[test]
     fn test_create() {
-        let m = MintCommandProcessor::new("MintCommandProcessor");
-        assert_eq!(m.name, "MintCommandProcessor");
+        let m = CommandProcessorStore::new("CommandProcessorStore");
+        assert_eq!(m.name, "CommandProcessorStore");
         assert_eq!(m.processor_count(), 0);
         assert_eq!(m.event_count(), 0);
     }
 
     #[test]
     fn test_add_processor() {
-        let mut m = MintCommandProcessor::new("MintCommandProcessor");
+        let mut m = CommandProcessorStore::new("CommandProcessorStore");
         m.add_processor(sample_processor("a1", "Alpha")).unwrap();
         assert_eq!(m.processor_count(), 1);
         assert!(m.get_processor("a1").is_some());
@@ -207,20 +207,20 @@ mod tests {
 
     #[test]
     fn test_empty_name_rejected() {
-        let mut m = MintCommandProcessor::new("MintCommandProcessor");
+        let mut m = CommandProcessorStore::new("CommandProcessorStore");
         assert!(m.add_processor(sample_processor("x", "   ")).is_err());
     }
 
     #[test]
     fn test_duplicate_rejected() {
-        let mut m = MintCommandProcessor::new("MintCommandProcessor");
+        let mut m = CommandProcessorStore::new("CommandProcessorStore");
         m.add_processor(sample_processor("x", "One")).unwrap();
         assert!(m.add_processor(sample_processor("x", "Two")).is_err());
     }
 
     #[test]
     fn test_event_validation() {
-        let mut m = MintCommandProcessor::new("MintCommandProcessor");
+        let mut m = CommandProcessorStore::new("CommandProcessorStore");
         let bad = Event {
             id: "e1".into(),
             subject: "".into(),
