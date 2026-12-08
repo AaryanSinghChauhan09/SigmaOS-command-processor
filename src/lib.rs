@@ -134,7 +134,7 @@ mod tests {
         let a = parse_cmdline("BOOT_IMAGE=/vmlinuz root=UUID=abc ro quiet splash init=/bin/sh");
         assert!(get_arg(&a, "root").unwrap().starts_with("UUID="));
         assert!(flags(&a).contains(&"quiet"));
-        assert!(flags(&a).contains(&"init=/bin/sh") == false); // init= is KV not flag
+        assert!(!flags(&a).contains(&"init=/bin/sh")); // init= is KV not flag
         assert!(get_arg(&a, "init") == Some("/bin/sh"));
     }
 
