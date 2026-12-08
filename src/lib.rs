@@ -1,240 +1,163 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-command-processor: command-processor component model.
+//! SigmaOS-command-processor — kernel cmdline & shell inventory.
 //!
-//! Real implementation: processors, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Parses /proc/cmdline (key=value + flags), inventories login
+//! shells from /etc/shells, detects the user's shell, and
+//! audits boot-parameter security posture.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Processor {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// One cmdline token.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CmdlineArg {
+    Flag(String),             // "quiet", "splash", "ro"
+    KeyValue(String, String), // "root=UUID=..." -> ("root","UUID=...")
+    Positional(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
-
-#[derive(Debug)]
-pub enum CommandProcessorError {
-    EmptyProcessorName,
-    DuplicateProcessor(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for CommandProcessorError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyProcessorName => write!(f, "processor name must not be empty"),
-            Self::DuplicateProcessor(id) => write!(f, "duplicate processor {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for CommandProcessorError {}
-
-pub struct CommandProcessorStore {
-    pub name: String,
-    processors: BTreeMap<String, Processor>,
-    events: BTreeMap<String, Event>,
-}
-
-impl CommandProcessorStore {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            processors: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
-
-    pub fn add_processor(&mut self, item: Processor) -> Result<(), CommandProcessorError> {
-        if item.name.trim().is_empty() {
-            return Err(CommandProcessorError::EmptyProcessorName);
-        }
-        let id = item.id.clone();
-        if self.processors.contains_key(&id) {
-            return Err(CommandProcessorError::DuplicateProcessor(id.clone()));
-        }
-        self.processors.insert(id, item);
-        Ok(())
-    }
-
-    pub fn processor_count(&self) -> usize {
-        self.processors.len()
-    }
-
-    pub fn get_processor(&self, id: &str) -> Option<&Processor> {
-        self.processors.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), CommandProcessorError> {
-        if event.subject.trim().is_empty() {
-            return Err(CommandProcessorError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn processors(&self) -> impl Iterator<Item = &Processor> {
-        self.processors.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.processors.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, CommandProcessorError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(CommandProcessorError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || CommandProcessorError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_processor(Processor {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+/// Parse /proc/cmdline text.
+pub fn parse_cmdline(text: &str) -> Vec<CmdlineArg> {
+    text.split_whitespace()
+        .map(|t| {
+            if let Some((k, v)) = t.split_once('=') {
+                CmdlineArg::KeyValue(k.to_string(), v.to_string())
+            } else {
+                CmdlineArg::Flag(t.to_string())
             }
-        }
-        Ok(store)
+        })
+        .collect()
+}
+
+/// Lookup a key=value arg.
+pub fn get_arg<'a>(args: &'a [CmdlineArg], key: &str) -> Option<&'a str> {
+    args.iter().find_map(|a| match a {
+        CmdlineArg::KeyValue(k, v) if k == key => Some(v.as_str()),
+        _ => None,
+    })
+}
+
+/// All flag names.
+pub fn flags(args: &[CmdlineArg]) -> Vec<&str> {
+    args.iter()
+        .filter_map(|a| match a {
+            CmdlineArg::Flag(f) => Some(f.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Parse /etc/shells (one path per line, # comments).
+pub fn parse_etc_shells(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Is `shell` a valid login shell per /etc/shells?
+pub fn is_login_shell(shell: &str, shells: &[String]) -> bool {
+    shells.iter().any(|s| s == shell)
+}
+
+/// Boot-param security findings.
+pub fn security_findings(args: &[CmdlineArg]) -> Vec<String> {
+    let mut f = Vec::new();
+    let has = |flag: &str| {
+        args.iter()
+            .any(|a| matches!(a, CmdlineArg::Flag(x) if x == flag))
+    };
+    let get = |k: &str| get_arg(args, k);
+    if get("init=/bin/sh").is_some() || get("init=/bin/bash").is_some() {
+        f.push("init= overrides to a shell — single-user/debug mode".into());
     }
+    if get("rdinit=").is_some() {
+        f.push("rdinit= overrides initramfs init".into());
+    }
+    if has("initcall_debug") || has("ignore_loglevel") {
+        f.push("debug boot flags present (ignore_loglevel/initcall_debug)".into());
+    }
+    if get("selinux").map(|v| v == "0").unwrap_or(false)
+        || get("security").map(|v| v.contains("none")).unwrap_or(false)
+    {
+        f.push("LSM disabled via cmdline (selinux=0/security=none)".into());
+    }
+    if get("apparmor").map(|v| v == "0").unwrap_or(false) {
+        f.push("apparmor=0 disables AppArmor".into());
+    }
+    if get("sysrq_always_enabled").is_some() || has("sysrq_always_enabled") {
+        f.push("sysrq always enabled — magic SysRq key active".into());
+    }
+    if has("nomodeset") {
+        f.push("nomodeset — kernel modesetting disabled".into());
+    }
+    f
+}
+
+/// Boot-mode classification.
+pub fn boot_mode(args: &[CmdlineArg]) -> &'static str {
+    let has = |f: &str| {
+        args.iter()
+            .any(|a| matches!(a, CmdlineArg::Flag(x) if x == f))
+    };
+    let get = |k: &str| get_arg(args, k);
+    if get("init").is_some() {
+        "debug-shell"
+    } else if has("single") || has("1") || has("s") || has("S") {
+        "single-user"
+    } else if has("rescue") {
+        "rescue"
+    } else if has("emergency") {
+        "emergency"
+    } else if has("recovery") {
+        "recovery"
+    } else {
+        "normal"
+    }
+}
+
+/// Live: /proc/cmdline + /etc/shells + $SHELL.
+pub fn live() -> (Vec<CmdlineArg>, Vec<String>, String) {
+    let cmdline = std::fs::read_to_string("/proc/cmdline")
+        .map(|t| parse_cmdline(&t))
+        .unwrap_or_default();
+    let shells = std::fs::read_to_string("/etc/shells")
+        .map(|t| parse_etc_shells(&t))
+        .unwrap_or_default();
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    (cmdline, shells, shell)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_processor(id: &str, name: &str) -> Processor {
-        Processor {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_args() {
+        let a = parse_cmdline("BOOT_IMAGE=/vmlinuz root=UUID=abc ro quiet splash init=/bin/sh");
+        assert!(get_arg(&a, "root").unwrap().starts_with("UUID="));
+        assert!(flags(&a).contains(&"quiet"));
+        assert!(flags(&a).contains(&"init=/bin/sh") == false); // init= is KV not flag
+        assert!(get_arg(&a, "init") == Some("/bin/sh"));
     }
 
     #[test]
-    fn test_create() {
-        let m = CommandProcessorStore::new("CommandProcessorStore");
-        assert_eq!(m.name, "CommandProcessorStore");
-        assert_eq!(m.processor_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn security_flags() {
+        let a = parse_cmdline("ro quiet selinux=0 sysrq_always_enabled");
+        let f = security_findings(&a);
+        assert!(f.iter().any(|s| s.contains("LSM disabled")));
+        assert!(f.iter().any(|s| s.contains("SysRq")));
     }
 
     #[test]
-    fn test_add_processor() {
-        let mut m = CommandProcessorStore::new("CommandProcessorStore");
-        m.add_processor(sample_processor("a1", "Alpha")).unwrap();
-        assert_eq!(m.processor_count(), 1);
-        assert!(m.get_processor("a1").is_some());
+    fn boot_modes() {
+        assert_eq!(boot_mode(&parse_cmdline("ro single")), "single-user");
+        assert_eq!(boot_mode(&parse_cmdline("ro quiet")), "normal");
+        assert_eq!(boot_mode(&parse_cmdline("init=/bin/bash")), "debug-shell");
     }
 
     #[test]
-    fn test_empty_name_rejected() {
-        let mut m = CommandProcessorStore::new("CommandProcessorStore");
-        assert!(m.add_processor(sample_processor("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = CommandProcessorStore::new("CommandProcessorStore");
-        m.add_processor(sample_processor("x", "One")).unwrap();
-        assert!(m.add_processor(sample_processor("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = CommandProcessorStore::new("CommandProcessorStore");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn shells_parse() {
+        let s = parse_etc_shells("/bin/sh\n/bin/bash\n# comment\n\n/usr/bin/zsh\n");
+        assert_eq!(s, vec!["/bin/sh", "/bin/bash", "/usr/bin/zsh"]);
+        assert!(is_login_shell("/bin/bash", &s));
+        assert!(!is_login_shell("/bin/fish", &s));
     }
 }

@@ -8,3 +8,7 @@ description = "SigmaOS command-processor component"
 [lib]
 name = "command_processor"
 path = "src/lib.rs"
+
+[[bin]]
+name = "SigmaOS-command-processor"
+path = "src/main.rs"
