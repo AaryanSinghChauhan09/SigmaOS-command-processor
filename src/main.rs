@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use command_processor::*;
 
 fn main() {

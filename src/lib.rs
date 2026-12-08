@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-command-processor — kernel cmdline & shell inventory.
 //!
 //! Parses /proc/cmdline (key=value + flags), inventories login
