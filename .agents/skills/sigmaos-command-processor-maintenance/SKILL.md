@@ -1,6 +1,6 @@
 ---
 name: sigmaos-command-processor-maintenance
-description: Maintain SigmaOS-command-processor (system): Command processor for SigmaOS
+description: "Maintain SigmaOS-command-processor (system): Command processor for SigmaOS"
 ---
 
 # SigmaOS-command-processor Maintenance & Parity Skill
