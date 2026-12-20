@@ -1,6 +1,6 @@
 # SigmaOS-command-processor
 
-Command processor for SigmaOS SigmaOS-native component
+Command processor for SigmaOS.
 
 ## Overview
 
