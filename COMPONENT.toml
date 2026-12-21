@@ -7,7 +7,7 @@ description = "Command processor for SigmaOS"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["SigmaOS-command-processor", "sigmaos-command-processor"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
