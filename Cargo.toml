@@ -3,7 +3,7 @@ name = "SigmaOS-command-processor"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS command-processor component"
+description = "Command processor for SigmaOS"
 
 [lib]
 name = "command_processor"
