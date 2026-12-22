@@ -6,7 +6,7 @@ Command processor for SigmaOS
 
 SigmaOS-command-processor is a SigmaOS component. **Language:** rust · **Tier:** 2 · **Stability:** beta
 
-**Provides:** `component`
+**Provides:** `SigmaOS-command-processor`, `sigmaos-command-processor`
 
 **Depends on:** `SigmaOS-system`
 
